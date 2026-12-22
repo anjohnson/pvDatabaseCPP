@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <memory>
 #include <iostream>
+#include <sstream>
 
 #include <epicsStdio.h>
 #include <epicsMutex.h>
@@ -38,6 +39,14 @@ using namespace epics::pvDatabase;
 namespace TR1 = std::tr1;
 
 static bool debug = true;
+
+// Callbacks run on other threads, so print via the (locked) test harness
+static void diag(const std::string& text, const Status& status)
+{
+    std::ostringstream strm;
+    strm << text << status;
+    testDiag("%s", strm.str().c_str());
+}
 
 PVStructurePtr createTestPvStructure()
 {
@@ -75,7 +84,7 @@ public:
 
     virtual void message(const std::string& message, MessageType messageType)
     {
-        cout << "[" << getRequesterName() << "] message(" << message << ", " << getMessageTypeName(messageType) << ")" << endl;
+        testDiag("[%s] message(%s, %s)", getRequesterName().c_str(), message.c_str(), getMessageTypeName(messageType).c_str());
     }
 
     virtual void monitorConnect(const epics::pvData::Status& status, const Monitor::shared_pointer& /*monitor*/, const Structure::const_shared_pointer& /*structure*/)
@@ -83,12 +92,12 @@ public:
         if (status.isSuccess()) {
             // show warning
             if (!status.isOK()) {
-                cout << "[" << channelName << "] channel monitor create: " << status << endl;
+                diag("[" + channelName + "] channel monitor create: ", status);
             }
             connectionEvent.signal();
         }
         else {
-            cout << "[" << channelName << "] failed to create channel monitor: " << status << endl;
+            diag("[" + channelName + "] failed to create channel monitor: ", status);
         }
     }
 
@@ -96,7 +105,9 @@ public:
     {
         MonitorElement::shared_pointer element;
         while ((element = monitor->poll())) {
-            cout << "changed/overrun " << *element->changedBitSet << '/' << *element->overrunBitSet << endl;
+            std::ostringstream strm;
+            strm << *element->changedBitSet << '/' << *element->overrunBitSet;
+            testDiag("changed/overrun %s", strm.str().c_str());
             if (!lastReceivedBitSet) {
                 lastReceivedBitSet = BitSet::create(element->changedBitSet->size());
             }
@@ -150,7 +161,7 @@ public:
 
     virtual void message(const std::string& message, MessageType messageType)
     {
-        cout << "[" << getRequesterName() << "] message(" << message << ", " << getMessageTypeName(messageType) << ")" << endl;
+        testDiag("[%s] message(%s, %s)", getRequesterName().c_str(), message.c_str(), getMessageTypeName(messageType).c_str());
     }
 
     virtual void channelCreated(const Status& status, const Channel::shared_pointer& channel)
@@ -158,11 +169,11 @@ public:
         if (status.isSuccess()) {
             // show warning
             if (!status.isOK()) {
-                cout << "[" << channel->getChannelName() << "] channel create: " << status << endl;
+                diag("[" + channel->getChannelName() + "] channel create: ", status);
             }
         }
         else {
-            cout << "[" << channel->getChannelName() << "] failed to create a channel: " << status << endl;
+            diag("[" + channel->getChannelName() + "] failed to create a channel: ", status);
         }
     }
 
@@ -171,7 +182,7 @@ public:
         if (connectionState == Channel::CONNECTED) {
             connected = true;
         } else {
-            cout << Channel::ConnectionStateNames[connectionState] << endl;
+            testDiag("%s", Channel::ConnectionStateNames[connectionState]);
             connected = false;
         }
         event.signal();
@@ -199,14 +210,14 @@ static void test()
         pvRecord->process();
         pvRecord->unlock();
     }
-    if(debug) {cout << "processed positions"  << endl; }
+    if(debug) testDiag("processed positions");
     ServerContext::shared_pointer ctx = startPVAServer("local",0,true,true);
     testOk1(ctx.get() != 0);
 
     ClientFactory::start();
     ChannelProvider::shared_pointer provider = ChannelProviderRegistry::clients()->getProvider("pva");
 
-    cout << "creating channel: " << recordName << endl;
+    testDiag("creating channel: %s", recordName.c_str());
     TR1::shared_ptr<ChannelRequesterImpl> channelRequesterImpl(new ChannelRequesterImpl());
 
     Channel::shared_pointer channel = provider->createChannel(recordName, channelRequesterImpl);
@@ -217,7 +228,7 @@ static void test()
     }
     if (channelConnected) {
         string remoteAddress = channel->getRemoteAddress();
-        cout << "remote address: " << remoteAddress << endl;
+        testDiag("remote address: %s", remoteAddress.c_str());
     }
 
     string request = "";
